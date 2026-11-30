@@ -1,0 +1,88 @@
+name: PostgreSQL 17 Install Smoke Test
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [main]
+    paths:
+      - .github/workflows/backup-pg17-install-smoke.yml
+
+permissions:
+  contents: read
+
+jobs:
+  install-pg17:
+    name: Install PostgreSQL 17 on Ubuntu 24.04
+    if: >-
+      github.event.pull_request.changed_files == 1 &&
+      github.head_ref == 'codex/backup-pg17-install-smoke' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Install PostgreSQL Client
+        shell: bash
+        run: |
+          . /etc/os-release
+
+          if [ "$VERSION_CODENAME" != "noble" ]; then
+            echo "Unexpected runner distro: $VERSION_CODENAME" >&2
+            exit 1
+          fi
+
+          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+
+          sudo apt-get "${apt_options[@]}" update -y
+
+          sudo apt-get "${apt_options[@]}" install -y \
+            ca-certificates \
+            curl
+
+          sudo install -d /usr/share/postgresql-common/pgdg
+
+          # Retry the public key download on receive errors such as curl exit 56.
+          sudo curl \
+            --fail \
+            --show-error \
+            --silent \
+            --location \
+            --proto '=https' \
+            --tlsv1.2 \
+            --connect-timeout 10 \
+            --max-time 30 \
+            --retry 3 \
+            --retry-all-errors \
+            --retry-max-time 90 \
+            --remove-on-error \
+            -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+
+          cat <<EOF | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
+          Types: deb
+          URIs: https://apt.postgresql.org/pub/repos/apt
+          Suites: ${VERSION_CODENAME}-pgdg
+          Components: main
+          Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          EOF
+
+          sudo apt-get "${apt_options[@]}" update -y --error-on=any
+
+          PG_CLIENT_POLICY=$(apt-cache policy postgresql-client-17)
+          echo "$PG_CLIENT_POLICY"
+
+          if ! echo "$PG_CLIENT_POLICY" | grep -Eq 'Candidate: [0-9]'; then
+            echo "PostgreSQL 17 client package is unavailable after PGDG setup." >&2
+            exit 1
+          fi
+
+          sudo apt-get "${apt_options[@]}" install -y postgresql-client-17
+
+          echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
+
+          PG_DUMP_VERSION=$(/usr/lib/postgresql/17/bin/pg_dump --version)
+          echo "$PG_DUMP_VERSION"
+
+          if ! echo "$PG_DUMP_VERSION" | grep -Eq 'PostgreSQL\) 17\.'; then
+            echo "Expected PostgreSQL 17 pg_dump." >&2
+            exit 1
+          fi
