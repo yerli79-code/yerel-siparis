@@ -12,7 +12,7 @@ concurrency:
 jobs:
   backup:
     name: Execute Production Backup From Release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: Production
     timeout-minutes: 60
     permissions:
@@ -35,15 +35,26 @@ jobs:
           node-version: 24
 
       - name: Install PostgreSQL Client
+        shell: bash
         run: |
-          sudo apt-get update -y
+          . /etc/os-release
 
-          sudo apt-get install -y \
+          if [ "$VERSION_CODENAME" != "noble" ]; then
+            echo "Unexpected runner distro: $VERSION_CODENAME" >&2
+            exit 1
+          fi
+
+          apt_options=(-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30)
+
+          sudo apt-get "${apt_options[@]}" update -y
+
+          sudo apt-get "${apt_options[@]}" install -y \
             ca-certificates \
             curl
 
           sudo install -d /usr/share/postgresql-common/pgdg
 
+          # Retry the public key download on receive errors such as curl exit 56.
           sudo curl \
             --fail \
             --show-error \
@@ -51,15 +62,14 @@ jobs:
             --location \
             --proto '=https' \
             --tlsv1.2 \
+            --connect-timeout 10 \
+            --max-time 30 \
+            --retry 3 \
+            --retry-all-errors \
+            --retry-max-time 90 \
+            --remove-on-error \
             -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
             https://www.postgresql.org/media/keys/ACCC4CF8.asc
-
-          . /etc/os-release
-
-          if [ "$VERSION_CODENAME" != "noble" ]; then
-            echo "Unexpected runner distro: $VERSION_CODENAME" >&2
-            exit 1
-          fi
 
           cat <<EOF | sudo tee /etc/apt/sources.list.d/pgdg.sources >/dev/null
           Types: deb
@@ -69,7 +79,7 @@ jobs:
           Signed-By: /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
           EOF
 
-          sudo apt-get update -y
+          sudo apt-get "${apt_options[@]}" update -y --error-on=any
 
           PG_CLIENT_POLICY=$(apt-cache policy postgresql-client-17)
           echo "$PG_CLIENT_POLICY"
@@ -79,7 +89,7 @@ jobs:
             exit 1
           fi
 
-          sudo apt-get install -y postgresql-client-17
+          sudo apt-get "${apt_options[@]}" install -y postgresql-client-17
 
           echo "/usr/lib/postgresql/17/bin" >> "$GITHUB_PATH"
 
@@ -99,7 +109,7 @@ jobs:
           GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
           GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
-          DRIVE_DRY_RUN: 'false'
+          DRIVE_DRY_RUN: 'true'
         run: |
           umask 077
           node scripts/backup/run-backup.ts
