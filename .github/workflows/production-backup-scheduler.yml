@@ -109,7 +109,7 @@ jobs:
           GOOGLE_DRIVE_CLIENT_ID: ${{ secrets.GOOGLE_DRIVE_CLIENT_ID }}
           GOOGLE_DRIVE_CLIENT_SECRET: ${{ secrets.GOOGLE_DRIVE_CLIENT_SECRET }}
           GOOGLE_DRIVE_REFRESH_TOKEN: ${{ secrets.GOOGLE_DRIVE_REFRESH_TOKEN }}
-          DRIVE_DRY_RUN: 'false'
+          DRIVE_DRY_RUN: 'true'
         run: |
           umask 077
           node scripts/backup/run-backup.ts
